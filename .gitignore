@@ -1,0 +1,6 @@
+inventory
+vendors.tsv
+vendors.tmp
+*.csv
+__pycache__/
+.venv/
