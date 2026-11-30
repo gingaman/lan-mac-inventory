@@ -1,0 +1,85 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>LAN MAC Inventory | Gingaman</title>
+<style>
+:root{color-scheme:dark;--bg:#101923;--panel:#192735;--line:#354858;--muted:#b4c5d2;--accent:#7edbd2}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:#edf5fa;font:15px/1.55 system-ui,sans-serif}
+main{max-width:1000px;margin:auto;padding:32px 18px}h1{font-size:clamp(25px,5vw,36px);margin:5px 0}h2{font-size:18px;margin:0 0 12px}
+small,.muted{color:var(--muted)}.panel{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:18px;margin:18px 0}
+.controls{display:flex;flex-wrap:wrap;gap:10px;align-items:end}label{display:grid;gap:5px}input,button{font:inherit;padding:10px 12px;border:1px solid var(--line);border-radius:7px;background:var(--bg);color:inherit}
+button{cursor:pointer}button.primary{background:var(--accent);color:#102522;font-weight:700}button:disabled{opacity:.45;cursor:default}
+.metrics{display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:12px}.metric{border:1px solid var(--line);padding:13px;border-radius:8px}.metric strong{display:block;font-size:25px;color:var(--accent)}
+table{border-collapse:collapse;width:100%;text-align:left}th,td{padding:12px 9px;border-bottom:1px solid var(--line)}td:first-child,td:nth-child(2){font-family:monospace;white-space:nowrap}.scroll{overflow-x:auto}a{color:var(--accent)}
+#status{min-height:24px}.tag{color:var(--accent);font-size:13px;letter-spacing:1px;text-transform:uppercase}
+</style>
+<main>
+<div class="tag">GINGAMAN / NETWORK UTILITIES</div>
+<h1>LAN MAC Inventory</h1>
+<p class="muted">IPv4 discovery, MAC addresses and offline IEEE manufacturer identification.</p>
+<section class="panel"><h2 id="mode">Demonstration mode</h2><p id="explain">Synthetic example records only. A hosted web page cannot access your ARP cache. Run the local Python server for real results.</p>
+<div class="controls">
+<button id="cache" class="primary">Read ARP cache</button>
+<label>Authorised local subnet<input id="cidr" placeholder="192.168.1.0/24" autocomplete="off" spellcheck="false"></label>
+<button id="scan">Scan subnet</button>
+<button id="export">Export CSV</button>
+</div>
+<p id="status" role="status" aria-live="polite"></p></section>
+<section class="metrics"><div class="metric"><small>Devices</small><strong id="count">0</strong></div><div class="metric"><small>Recognised vendors</small><strong id="known">0</strong></div><div class="metric"><small>IEEE prefixes loaded</small><strong id="prefixes">—</strong></div></section>
+<section class="panel"><h2>Discovered devices</h2>
+<label>Filter results<input id="filter" placeholder="IP, MAC or manufacturer"></label>
+<div class="scroll"><table><thead><tr><th>IPv4 address</th><th>MAC address</th><th>Registered organisation</th></tr></thead><tbody id="rows"></tbody></table></div>
+<p class="muted">Vendor assignments are not proof of a device's identity. ARP entries may be stale; IPv6 and devices beyond the local link are not included.</p></section>
+<p><a href="https://github.com/gingaman/lan-mac-inventory">Source code and local installation instructions</a></p>
+</main>
+<script>
+"use strict";
+const $ = id => document.getElementById(id);
+let local=false, busy=false, devices=[];
+const sample=[
+{ip:"192.168.1.1",mac:"00:11:22:00:00:01",vendor:"Example router vendor"},
+{ip:"192.168.1.10",mac:"00:11:22:00:00:02",vendor:"Example computer vendor"},
+{ip:"192.168.1.15",mac:"02:11:22:00:00:03",vendor:"Locally administered (vendor not reliable)"},
+{ip:"192.168.1.21",mac:"00:11:22:00:00:04",vendor:"Unknown"}];
+function render(){
+ $("count").textContent=devices.length;
+ $("known").textContent=devices.filter(d=>d.vendor!=="Unknown"&&!d.vendor.startsWith("Locally")&&!d.vendor.startsWith("Multicast")).length;
+ const query=$("filter").value.toLowerCase();
+ $("rows").replaceChildren();
+ for(const d of devices.filter(d=>Object.values(d).join(" ").toLowerCase().includes(query))){
+  const row=document.createElement("tr");
+  for(const key of ["ip","mac","vendor"]){const cell=document.createElement("td");cell.textContent=d[key];row.append(cell);}
+  $("rows").append(row);
+ }
+ $("export").disabled=!devices.length||busy;
+}
+function setBusy(value){busy=value;$("cache").disabled=value;$("scan").disabled=value;$("export").disabled=value||!devices.length;}
+async function run(mode){
+ if(busy)return;
+ if(!local){devices=sample.map(d=>({...d}));$("status").textContent="Synthetic demonstration only — no network traffic sent.";render();return;}
+ if(mode==="active"&&!$("cidr").value.trim()){$("status").textContent="Enter the authorised subnet first.";return;}
+ setBusy(true);$("status").textContent=mode==="active"?"Probing authorised subnet…":"Reading local ARP cache…";
+ try{
+  const res=await fetch("/api/inventory",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({mode,cidr:$("cidr").value.trim()})});
+  const data=await res.json();if(!res.ok)throw Error(data.error||"Request failed");
+  devices=data.devices;$("prefixes").textContent=data.vendor_count.toLocaleString("en-GB");
+  $("status").textContent=devices.length+" ARP entries returned"+(data.vendor_count?"":". Vendor database missing; run vendor_lookup.py");
+ }catch(error){$("status").textContent=error.message;}
+ finally{setBusy(false);render();}
+}
+$("cache").onclick=()=>run("cache");$("scan").onclick=()=>run("active");$("filter").oninput=render;
+$("export").onclick=()=>{
+ const escape=s=>'"'+(/^[=+@\-\t\r]/.test(s)?"'"+s:s).replaceAll('"','""')+'"';
+ const csv=["ip,mac,vendor",...devices.map(d=>[d.ip,d.mac,d.vendor].map(escape).join(","))].join("\r\n");
+ const url=URL.createObjectURL(new Blob([csv],{type:"text/csv"}));const a=document.createElement("a");a.href=url;a.download=local?"lan-inventory.csv":"example-inventory.csv";a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);
+};
+async function init(){
+ if(location.hostname==="127.0.0.1"){
+  try{const r=await fetch("/api/status");const data=await r.json();if(data.local===true){local=true;$("mode").textContent="Local network mode";$("explain").textContent="Read the ARP cache or explicitly scan an authorised attached private subnet. Results stay on this machine.";$("prefixes").textContent=data.vendor_count.toLocaleString("en-GB");$("status").textContent="Ready. No scan has been started.";render();return;}}catch(_){}
+ }
+ $("cache").textContent="Load example";$("scan").textContent="Simulate scan";$("cidr").disabled=true;run("cache");
+}
+init();
+</script>
+</html>

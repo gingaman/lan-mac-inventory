@@ -28,3 +28,16 @@ ARP is IPv4 and local-link only; routers, isolated Wi-Fi clients, sleeping hosts
     make test
 
 Synthetic fixtures cover parsing, normalisation, incomplete entries, vendor-prefix precedence and subnet bounds. These tests do not transmit packets. No actual network inventory or registry is included in Git history.
+
+## HTML / JavaScript interface
+
+Try the [hosted demonstration](https://gingaman.github.io/lan-mac-inventory/) using synthetic data. It does not scan your network: browsers cannot access the ARP cache or raw network interfaces.
+
+To use real network discovery on your own Mac or Linux machine:
+
+    python3 vendor_lookup.py
+    python3 web_ui.py
+
+The local interface opens at http://127.0.0.1:8766. Click Read ARP cache for passive results, or enter an authorised attached private subnet and click Scan subnet. Search results and export CSV using the browser. The HTTP server binds to loopback only and checks Host and Origin. No telemetry, third-party assets or cloud lookup. Stop the server with Ctrl+C. Do not expose it via a reverse proxy.
+
+The local web interface reuses the Python scanner and vendor lookup. C++ remains a separate CLI implementation. The static HTML page can also be opened directly in demo mode.
